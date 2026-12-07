@@ -1,0 +1,16 @@
+# Build output & artifacts
+out/
+releases/
+*.log
+*.zip
+*.tar.gz
+*.gz
+
+# Kernel source & Toolchains (downloaded locally or in CI)
+kernel/
+toolchains/
+
+# Editor / System
+.DS_Store
+*.swp
+*~
