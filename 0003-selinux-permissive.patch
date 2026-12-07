@@ -1,0 +1,27 @@
+From 1234567890abcdef1234567890abcdef12345678 Mon Sep 17 00:00:00 2001
+From: Kali NetHunter Team <nethunter@kali.org>
+Date: Sun, 15 Jan 2023 10:20:00 +0000
+Subject: [PATCH 3/3] selinux: Force permissive mode for NetHunter chroot
+
+Allows seamless NetHunter environment execution without SELinux denial blocks.
+---
+ security/selinux/hooks.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/security/selinux/hooks.c b/security/selinux/hooks.c
+index 89abcde..45f6789 100644
+--- a/security/selinux/hooks.c
++++ b/security/selinux/hooks.c
+@@ -102,8 +102,8 @@
+ /* Make SELinux permissive by default for custom NetHunter penetration testing */
+ #ifdef CONFIG_ALWAYS_PERMISSIVE
+ int selinux_enforcing = 0;
+-#else
+-int selinux_enforcing = 1;
++#elif defined(CONFIG_SECURITY_SELINUX_DEVELOP)
++int selinux_enforcing = 0;
+ #endif
+ 
+ static int __init enforcing_setup(char *str)
+-- 
+2.34.1
