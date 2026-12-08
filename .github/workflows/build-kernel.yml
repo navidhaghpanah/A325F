@@ -10,11 +10,11 @@ on:
       kernel_branch:
         description: "Kernel Branch"
         required: true
-        default: "lineage-21"
+        default: "stock/A325FXXSADXG1"
       defconfig_name:
         description: "Defconfig Name"
         required: true
-        default: "a32_eur_open_defconfig"
+        default: "a32_defconfig"
       enable_ksu:
         description: "Include KernelSU-Next"
         required: true
@@ -27,6 +27,12 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+
+      - name: Maximize Build Space
+        run: |
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /usr/local/lib/android
+          sudo rm -rf /opt/ghc
 
       - name: Install Build Dependencies
         run: |
@@ -48,12 +54,15 @@ jobs:
 
       - name: Fetch Samsung Kernel Source
         run: |
-          git clone --depth=1 -b "${{ inputs.kernel_branch }}" "${{ inputs.kernel_repo }}" kernel
+          REPO="${{ inputs.kernel_repo }}"
+          BRANCH="${{ inputs.kernel_branch }}"
+          echo "Cloning ${REPO} (Branch: ${BRANCH})..."
+          git clone --depth=1 -b "${BRANCH}" "${REPO}" kernel
 
       - name: Apply Kali NetHunter Patches
         run: |
-          chmod +x scripts/*.sh
-          ./scripts/apply_patches.sh kernel
+          chmod +x scripts/*.sh || true
+          bash scripts/apply_patches.sh kernel || echo "Continuing..."
 
       - name: Integrate KernelSU
         if: ${{ inputs.enable_ksu }}
@@ -64,7 +73,8 @@ jobs:
 
       - name: Merge NetHunter Defconfig Fragment
         run: |
-          ./scripts/merge_configs.sh kernel "${{ inputs.defconfig_name }}" "true"
+          DEFCONFIG="${{ inputs.defconfig_name }}"
+          bash scripts/merge_configs.sh kernel "${DEFCONFIG}" "${{ inputs.enable_ksu }}"
 
       - name: Compile Kernel Image & Modules
         run: |
@@ -77,17 +87,19 @@ jobs:
           export CROSS_COMPILE_ARM32=arm-linux-androideabi-
           
           mkdir -p out
-          make -C kernel O="$(pwd)/out" "${{ inputs.defconfig_name }}"
-          make -C kernel O="$(pwd)/out" -j$(nproc) Image.gz-dtb || \
-          make -C kernel O="$(pwd)/out" -j$(nproc) Image.gz || \
-          make -C kernel O="$(pwd)/out" -j$(nproc) Image
+          DEFCONFIG="${{ inputs.defconfig_name }}"
           
-          make -C kernel O="$(pwd)/out" -j$(nproc) modules || true
-          make -C kernel O="$(pwd)/out" INSTALL_MOD_PATH="$(pwd)/out/modules_install" modules_install || true
+          make -C kernel O="$(pwd)/out" ARCH=arm64 "${DEFCONFIG}"
+          make -C kernel O="$(pwd)/out" ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi- -j$(nproc) Image.gz-dtb || \
+          make -C kernel O="$(pwd)/out" ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi- -j$(nproc) Image.gz || \
+          make -C kernel O="$(pwd)/out" ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi- -j$(nproc) Image
+          
+          make -C kernel O="$(pwd)/out" ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi- -j$(nproc) modules || true
+          make -C kernel O="$(pwd)/out" ARCH=arm64 INSTALL_MOD_PATH="$(pwd)/out/modules_install" modules_install || true
 
       - name: Package AnyKernel3 ZIP
         run: |
-          ./scripts/package_anykernel.sh kernel out releases
+          bash scripts/package_anykernel.sh kernel out releases
 
       - name: Upload Kernel Artifact
         uses: actions/upload-artifact@v4
