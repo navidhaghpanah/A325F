@@ -79,6 +79,33 @@ a325f/
 
 ---
 
+## 🚀 بیلد بدون GitHub Actions (اگر دسترسی Workflows ندارید)
+
+اگر دکمه‌ی Actions برایتان کار نمی‌کند یا توکن دسترسی `Workflows` ندارد، بدون هیچ تغییری در `.github/workflows/` هم می‌توانید همان بیلد را انجام دهید:
+
+### الف) روی کامپیوتر خودتان (Ubuntu / Debian / WSL)
+```bash
+git clone https://github.com/navidhaghpanah/A325F && cd A325F
+
+# ۱) تولچین‌ها (Clang r383902 + GCC 4.9) - حدود ۱.۵ گیگابایت
+bash scripts/setup_environment.sh
+
+# ۲) سورس کرنل سامسونگ
+git clone --depth=1 -b stock/A325FXXSADXG1 \
+    https://github.com/realahnet/android_kernel_samsung_a32 kernel
+
+# ۳) پچ + کانفیگ + کامپایل + زیپ
+bash scripts/build.sh
+```
+خروجی: `releases/NetHunter-Kernel-A325F-YYYYMMDD_HHMM.zip`
+
+### ب) بدون نصب چیزی، در مرورگر (Gitpod)
+روی این دکمه بزنید: `https://gitpod.io/#https://github.com/navidhaghpanah/A325F` — فضای کار با تمام وابستگی‌ها بالا می‌آید و همان سه دستور بالا را در ترمینال اجرا کنید. فایل‌های `.gitpod.yml` و `.gitpod.Dockerfile` در همین مخزن آماده‌اند.
+
+> **نکته:** زیپ خروجی را در بخش Releases یا از روی آرتیفکت بیلد خودتان بردارید. هیچ توکن یا رمزی در این روش لازم نیست.
+
+---
+
 ## 🛠 روش‌های بیلد کرنل (Compilation Methods)
 
 ### روش ۱: بیلد ابری رایگان با GitHub Actions (سریع‌ترین و بدون نیاز به سخت‌افزار قوی)
