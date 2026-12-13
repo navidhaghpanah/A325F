@@ -28,7 +28,8 @@
    * پشتیبانی کامل از `mac80211` و `cfg80211` با اعمال پچ رسمی تزریق فریم خام نتهانتر.
    * درایور کارت‌های شبکه بی‌سیم USB اکسترنال:
      * **Atheros:** AR9271 / TP-Link TL-WN722N v1 (`ath9k_htc`), `carl9170`
-     * **Realtek:** RTL8812AU (AC1200 / Alfa AWUS036ACH), RTL8187L, RTL8192CU, RTL8188EU
+     * **Realtek:** RTL8187L, RTL8192CU, RTL8188EU
+     * **Realtek BT (UB500):** RTL8761B (patch `0002`)
      * **Ralink / MediaTek:** RT2800USB, RT3070, RT5370, MT7601U
      * **ZyDAS:** ZD1211RW
 
@@ -45,8 +46,8 @@
    * پشته بلوتوث لینوکس (`CONFIG_BT_RFCOMM`, `CONFIG_BT_HCIBTUSB`) جهت استفاده از دانگل‌های بلوتوث اکسترنال برای ابزارهای Spooftooph و بلوتوث آودیتینگ.
 
 6. **مدیریت روت و SELinux:**
-   * حالت Permissive برای رفع محدودیت‌های امنیتی پیش‌فرض اندروید جهت اجرای بی دردسر Chroot نتهانتر.
-   * ادغام اختیاری **KernelSU-Next** (بدون نیاز به دستکاری Ramdisk).
+   * KernelSU-Next به‌صورت اختیاری (نیازمند `CONFIG_KPROBES=y`؛ اسکریپت `setup_kernelsu.sh` صحت ادغام را بررسی می‌کند).
+   * **توجه:** حالت SELinux Permissive در این درخت (Samsung/MTK) با پچ کرنل انجام نمی‌شود؛ پس از فلش با دستور `adb shell setenforce 0` (یا در NetHunter Terminal) به‌صورت موقت فعال کنید. پچ قبلی `0003-selinux-permissive.patch` روی این سورس اصلاً اعمال نمی‌شد و حذف شد.
 
 ---
 
@@ -63,13 +64,14 @@ a325f/
 │   ├── nethunter.config          # تمام فلگ‌های اختصاصی مورد نیاز نتهانتر
 │   └── ksu.config                # کانفیگ روت یکپارچه KernelSU
 ├── patches/
-│   ├── 0001-mac80211-injection.patch  # پچ مانیتورینگ و اینجکشن وای‌فای
-│   ├── 0002-hid-gadget.patch          # پچ پورت کیبورد USB مجازی BadUSB
-│   └── 0003-selinux-permissive.patch  # پچ SELinux Permissive
+│   ├── 0001-mac80211-injection.patch  # پچ رسمی NetHunter برای مانیتور مود و تزریق فریم
+│   ├── 0002-btusb-ub500.patch         # پشتیبانی دانگل بلوتوث Realtek RTL8761B (UB500)
+│   └── 0003-ath9k-htc-naming.patch    # رفع تعارض نام نمادها در ath9k_htc
 ├── scripts/
 │   ├── setup_environment.sh      # دانلود پکیج‌ها و تولچین‌های Clang و GCC
 │   ├── apply_patches.sh          # اعمال خودکار پچ‌ها روی سورس کرنل
-│   ├── merge_configs.sh          # ادغام کانفیگ‌های نتهانتر با defconfig پایه
+│   ├── merge_configs.sh          # ادغام فرگمنت نتهانتر با merge_config.sh واقعی کرنل
+│   ├── setup_kernelsu.sh         # ادغام و اعتبارسنجی KernelSU-Next
 │   ├── package_anykernel.sh      # ساخت فایل زیپ قابل فلش AnyKernel3
 │   └── build.sh                  # اسکریپت اصلی بیلد کرنل و ماژول‌ها
 └── README.md                     # راهنمای کامل فارسی و انگلیسی
@@ -163,6 +165,24 @@ airodump-ng wlan1mon
    git remote add origin https://github.com/YOUR_USERNAME/a325f.git
    git push -u origin main
    ```
+
+---
+
+## 🔧 عیب‌یابی بیلد (Build Troubleshooting)
+
+بیلد قبلی در همان مرحله‌ی اول (`Set up Toolchains`) با کد خطای 128 متوقف می‌شد. مشکلاتی که برطرف شد:
+
+| مشکل | علت | اصلاح |
+|------|------|-------|
+| `exit code 128` در مرحله ابزارها | کلون Clang از `gitlab.com/c3eru/...` که از runner گیت‌هاب در دسترس نیست | دانلود از `AOSP-10/prebuilts_clang_host_linux-x86_clang-r383902` و آینه‌های `LineageOS` برای GCC 4.9 |
+| پچ‌ها اعمال نمی‌شدند | هر سه پچ ساختگی بودند و روی این سورس `git apply` نمی‌شدند؛ اسکریپت هم خطا را با `\|\| echo "Skipping"` نادیده می‌گرفت | جایگزینی با پچ‌های واقعی NetHunter 4.14 (تست‌شده روی همین درخت) و fail شدن واقعی در صورت تعارض |
+| کانفیگ نتهانتر اعمال نمی‌شد | `cat fragment >> defconfig` بدون در نظر گرفتن dependency های Kconfig | استفاده از `scripts/kconfig/merge_config.sh` واقعی کرنل + `make olddefconfig` + اعتبارسنجی نمادها |
+| `CONFIG_MAC80211` و بعضی درایورها ست نمی‌شدند | نمادهای ناموجود (`88XXAU`, `USB_NET_ASIX`, `ALWAYS_PERMISSIVE`) و گم‌شدن `CONFIG_RT2X00` (والد RT2800USB) | فرگمنت بازنویسی و همه‌ی نمادها با Kconfig همین درخت تطبیق داده شدند |
+| KernelSU-Next ادغام نمی‌شد | آدرس `KernelSU-Next/next/kernel/setup.sh` وجود ندارد (شاخه `next` حذف شده)؛ خطا هم با `\|\| true` بلعیده می‌شد | اسکریپت `scripts/setup_kernelsu.sh` با شاخه‌ی `dev`، بررسی واقعی `CONFIG_KSU` و `CONFIG_KPROBES` |
+| ماژول‌ها در زیپ نبودند | مرحله‌ی build فقط `Image.gz` می‌ساخت و `modules`/`modules_install` اجرا نمی‌شد | بیلد ماژول‌ها + `modules_install` + کپی درخت کامل ماژول‌ها (شامل `modules.dep`) داخل زیپ |
+| زیپ خروجی جای اشتباه ساخته می‌شد | مسیر نسبی `releases` بعد از `cd` به پوشه‌ی موقت تغییر می‌کرد | تبدیل همه‌ی مسیرها به absolute در ابتدای اسکریپت |
+
+**نکته:** پچ‌ها و کانفیگ فعلی روی سورس `realahnet/android_kernel_samsung_a32` (شاخه‌ی `stock/A325FXXSADXG1`) تست و کامپایل شده‌اند (Image.gz + ۳۴ ماژول + زیپ AK3).
 
 ---
 
