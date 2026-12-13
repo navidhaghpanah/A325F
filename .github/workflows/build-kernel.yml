@@ -101,8 +101,11 @@ jobs:
             KCFLAGS=-w CONFIG_SECTION_MISMATCH_WARN_ONLY=y"
           make -C kernel O="$(pwd)/out" ${MAKE_ARGS} -j$(nproc) Image.gz && echo "IMAGE_OK" \
             || { echo "::error::kernel image build failed"; exit 1; }
-          # .ko modules are needed for the external Wi-Fi/BT drivers
-          make -C kernel O="$(pwd)/out" ${MAKE_ARGS} -j$(nproc) modules 2>&1 | tail -50
+          # .ko modules power the external Wi-Fi/BT drivers; dtbs are needed
+          # for Image.gz-dtb style boot images on this MTK platform.
+          make -C kernel O="$(pwd)/out" ${MAKE_ARGS} -j$(nproc) modules 2>&1 | tail -60 \
+            || { echo "::error::module build failed"; exit 1; }
+          make -C kernel O="$(pwd)/out" ${MAKE_ARGS} -j$(nproc) dtbs 2>&1 | tail -30 || true
           make -C kernel O="$(pwd)/out" ARCH=arm64 INSTALL_MOD_PATH="$(pwd)/out/modules_install" modules_install 2>&1 | tail -20
       - name: Package AnyKernel3 ZIP
         run: |
