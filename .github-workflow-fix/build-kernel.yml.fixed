@@ -1,0 +1,130 @@
+name: Build Kali NetHunter Kernel for Galaxy A32 (SM-A325F)
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_repo:
+        description: "Kernel Source Git Repository"
+        required: true
+        default: "https://github.com/realahnet/android_kernel_samsung_a32"
+      kernel_branch:
+        description: "Kernel Branch"
+        required: true
+        default: "stock/A325FXXSADXG1"
+      defconfig_name:
+        description: "Defconfig Name"
+        required: true
+        default: "a32_defconfig"
+      enable_ksu:
+        description: "Include KernelSU-Next"
+        required: true
+        type: boolean
+        default: true
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Maximize Build Space
+        run: |
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /usr/local/lib/android
+          sudo rm -rf /opt/ghc
+          sudo rm -rf /usr/local/lib/node_modules
+
+      - name: Install Build Dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y \
+            build-essential bc bison flex libssl-dev libelf-dev \
+            git wget curl python3 zip unzip tar cpio \
+            device-tree-compiler lz4 ccache patch
+
+      # The old step cloned Clang from gitlab.com/c3eru/... which is not
+      # reachable from GitHub runners (exit code 128 killed the job).
+      # clang-r383902 is the version this 4.14 MTK tree was built with.
+      - name: Set up Toolchains (Clang & GCC)
+        run: |
+          mkdir -p toolchains
+          echo "Cloning AOSP Clang r383902..."
+          git clone --depth=1 -b 10 \
+            https://github.com/AOSP-10/prebuilts_clang_host_linux-x86_clang-r383902.git \
+            toolchains/clang || {
+              echo "::error::clang toolchain download failed"; exit 1; }
+          echo "Cloning GCC64..."
+          git clone --depth=1 -b lineage-19.1 \
+            https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git \
+            toolchains/gcc64 || {
+              echo "::error::gcc64 toolchain download failed"; exit 1; }
+          echo "Cloning GCC32..."
+          git clone --depth=1 -b lineage-19.1 \
+            https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git \
+            toolchains/gcc32 || {
+              echo "::error::gcc32 toolchain download failed"; exit 1; }
+
+      - name: Fetch Samsung Kernel Source
+        run: |
+          REPO="${{ inputs.kernel_repo }}"
+          BRANCH="${{ inputs.kernel_branch }}"
+          echo "Cloning ${REPO} (Branch: ${BRANCH})..."
+          git clone --depth=1 -b "${BRANCH}" "${REPO}" kernel || {
+            echo "::error::kernel source clone failed - check kernel_repo / kernel_branch inputs"
+            exit 1
+          }
+
+      - name: Apply Kali NetHunter Patches
+        run: |
+          chmod +x scripts/*.sh || true
+          bash scripts/apply_patches.sh kernel
+
+      - name: Integrate KernelSU-Next (optional)
+        if: ${{ inputs.enable_ksu }}
+        id: ksu
+        run: |
+          chmod +x scripts/setup_kernelsu.sh
+          bash scripts/setup_kernelsu.sh kernel && echo "ksu_ok=true" >> "$GITHUB_OUTPUT" || {
+            echo "ksu_ok=false" >> "$GITHUB_OUTPUT";
+            echo "::warning::KernelSU-Next integration failed - building without root support";
+          }
+
+      - name: Merge NetHunter Defconfig Fragment
+        run: |
+          DEFCONFIG="${{ inputs.defconfig_name }}"
+          KSU="${{ inputs.enable_ksu == true && steps.ksu.outputs.ksu_ok == 'true' }}"
+          bash scripts/merge_configs.sh kernel "${DEFCONFIG}" "${KSU}" "$(pwd)/out"
+
+      - name: Compile Kernel Image & Modules
+        run: |
+          export PATH="$(pwd)/toolchains/clang/bin:$(pwd)/toolchains/gcc64/bin:$(pwd)/toolchains/gcc32/bin:${PATH}"
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export CC=clang
+          export CLANG_TRIPLE=aarch64-linux-gnu-
+          export CROSS_COMPILE=aarch64-linux-androidkernel-
+          export CROSS_COMPILE_ARM32=arm-linux-androideabi-
+          export CONFIG_SECTION_MISMATCH_WARN_ONLY=y
+
+          MAKE_ARGS="ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-androidkernel- CROSS_COMPILE_ARM32=arm-linux-androideabi- \
+            KCFLAGS=-w CONFIG_SECTION_MISMATCH_WARN_ONLY=y"
+
+          make -C kernel O="$(pwd)/out" ${MAKE_ARGS} -j$(nproc) Image.gz && echo "IMAGE_OK" \
+            || { echo "::error::kernel image build failed"; exit 1; }
+
+          # .ko modules are needed for the external Wi-Fi/BT drivers
+          make -C kernel O="$(pwd)/out" ${MAKE_ARGS} -j$(nproc) modules 2>&1 | tail -50
+          make -C kernel O="$(pwd)/out" ARCH=arm64 INSTALL_MOD_PATH="$(pwd)/out/modules_install" modules_install 2>&1 | tail -20
+
+      - name: Package AnyKernel3 ZIP
+        run: |
+          bash scripts/package_anykernel.sh kernel out releases
+
+      - name: Upload Kernel Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NetHunter-Kernel-A325F
+          path: releases/*.zip
+          if-no-files-found: error
