@@ -1,0 +1,17 @@
+image:
+  file: .gitpod.Dockerfile
+
+tasks:
+  - name: NetHunter kernel build
+    init: |
+      echo "Workspace ready."
+      echo "Next:"
+      echo "  1. bash scripts/setup_environment.sh   # downloads clang + gcc 4.9 (~1.5 GB)"
+      echo "  2. git clone --depth=1 -b stock/A325FXXSADXG1 https://github.com/realahnet/android_kernel_samsung_a32 kernel"
+      echo "  3. bash scripts/build.sh               # patches + config + compile + zip"
+    command: |
+      echo "NetHunter A325F builder - see README (build without GitHub Actions)"
+
+vscode:
+  extensions:
+    - ms-vscode.cpptools
