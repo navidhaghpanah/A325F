@@ -56,6 +56,26 @@ if [ ! -e drivers/kernelsu/Kbuild ]; then
     exit 0
 fi
 
+# `make drivers/kernelsu/` has to get past kbuild's `prepare` stage before
+# it descends into drivers/, and prepare compiles with the target compiler.
+# Callers that already set CC/CROSS_COMPILE (build.sh, the compile step)
+# win. Otherwise look for the toolchains CI checks out next to the kernel
+# and adopt them, so this step behaves the same in every caller.
+if [ -z "${CC:-}" ]; then
+    for root in "${GITHUB_WORKSPACE:-}" "$(dirname "${KERNEL_DIR}")" "$(pwd)/.."; do
+        [ -n "${root}" ] || continue
+        if [ -x "${root}/toolchains/clang/bin/clang" ]; then
+            export PATH="${root}/toolchains/clang/bin:${root}/toolchains/gcc64/bin:${root}/toolchains/gcc32/bin:${PATH}"
+            export CC=clang
+            export CLANG_TRIPLE=aarch64-linux-gnu-
+            export CROSS_COMPILE=aarch64-linux-androidkernel-
+            export CROSS_COMPILE_ARM32=arm-linux-androideabi-
+            echo "[-] Using toolchains from ${root}/toolchains"
+            break
+        fi
+    done
+fi
+
 all_present() {
     local entry sym file
     for entry in ${KSU_BACKPORTS}; do
