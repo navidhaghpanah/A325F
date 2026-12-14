@@ -82,6 +82,35 @@ for sym in MAC80211 CFG80211 USB_CONFIGFS_F_HID TUN; do
     fi
 done
 
+# KernelSU guards. Without these the build dies ~6 minutes later in
+# drivers/kernelsu, which is much harder to diagnose from CI logs.
+if [ "${ENABLE_KSU}" = "true" ] && grep -qs "^config KSU$" \
+        "${KERNEL_DIR}/drivers/kernelsu/Kconfig" 2>/dev/null; then
+    if ! grep -q "^CONFIG_KSU=y" "${CONFIG_FILE}"; then
+        echo "    [x] CONFIG_KSU missing although KernelSU source is present!"
+        exit 1
+    fi
+    echo "    [✓] CONFIG_KSU"
+
+    for sym in KPROBES EXT4_FS; do
+        if ! grep -q "^CONFIG_${sym}=y" "${CONFIG_FILE}"; then
+            echo "    [x] CONFIG_${sym} is required by KernelSU but not set!"
+            exit 1
+        fi
+        echo "    [✓] CONFIG_${sym} (KernelSU requirement)"
+    done
+
+    # compat/kernel_compat.h hard-errors while these are on.
+    for sym in UH UH_RKP KDP RKP RUSTUH_RKP RUSTUH_KDP RUSTUH_KDP_CRED RUSTUH_KDP_NS; do
+        if grep -q "^CONFIG_${sym}=y" "${CONFIG_FILE}"; then
+            echo "    [x] CONFIG_${sym}=y - KernelSU refuses to build on"
+            echo "        Samsung uH/RKP/KDP kernels. Fix configs/ksu.config."
+            exit 1
+        fi
+    done
+    echo "    [✓] Samsung uH/RKP/KDP disabled"
+fi
+
 echo "=========================================="
 echo "[✓] Configuration merged and finalised: ${CONFIG_FILE}"
 echo "=========================================="
