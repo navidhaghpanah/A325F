@@ -8,8 +8,8 @@
 properties() { '
 kernel.string=Kali NetHunter Kernel for Samsung Galaxy A32 4G (SM-A325F)
 do.devicecheck=1
-do.modules=1
-do.systemless=1
+do.modules=0
+do.systemless=0
 do.cleanup=1
 do.cleanuponabort=0
 device.name1=a32
@@ -39,6 +39,82 @@ patch_vbmeta_flag=auto;
 ## import patching functions/variables and setup patching - see for reference
 . tools/ak3-core.sh;
 
+## --------------------------------------------------------
+## install_modules
+##
+## AK3's own do_modules is gated on /data/data/me.weishu.kernelsu,
+## which is the *upstream* KernelSU manager. This kernel ships
+## KernelSU-Next (com.rifsxd.ksunext), so that gate always fails and
+## the external-adapter drivers would never be installed. On top of
+## that, do_modules runs *after* this script, so on a first install -
+## when no manager exists yet - it prints "Skipped!" regardless.
+##
+## So install the kernel-helper module ourselves, straight from
+## modules/. It is a plain KernelSU/Magisk module directory:
+## system/lib/modules holds the .ko files plus the depmod index, so
+## modprobe can resolve names, and post-fs-data.sh removes the whole
+## thing if a different kernel is ever booted.
+## --------------------------------------------------------
+install_modules() {
+  local moddir=/data/adb/modules/ak3-helper
+
+  if [ ! -d "$AKHOME/modules" ] || [ -z "$(find "$AKHOME/modules" -name '*.ko' 2>/dev/null)" ]; then
+    ui_print "[-] No kernel modules in this package";
+    return 0;
+  fi
+
+  ui_print " ";
+  ui_print " Installing kernel modules...";
+
+  # KernelSU keeps modules on its own image; mount it writable so the
+  # files land in the real module store instead of a lost /data/adb.
+  local umountksu="";
+  if [ -d /data/adb/ksu ]; then
+    [ -f /data/adb/ksu/modules.img ] && cp -f /data/adb/ksu/modules.img /data/adb/ksu/modules_update.img;
+    if [ ! -f /data/adb/ksu/modules_update.img ]; then
+      /system/bin/make_ext4fs -b 1024 -l 256M /data/adb/ksu/modules_update.img 2>/dev/null \
+        || /system/bin/mke2fs -b 1024 -t ext4 /data/adb/ksu/modules_update.img 256M 2>/dev/null;
+    fi
+    if [ -f /data/adb/ksu/modules_update.img ]; then
+      mkdir -p /data/adb/modules_update 2>/dev/null;
+      mount -t ext4 -o rw /data/adb/ksu/modules_update.img /data/adb/modules_update 2>/dev/null \
+        && umountksu=1;
+      [ "$umountksu" ] && moddir=/data/adb/modules_update/ak3-helper;
+      touch /data/adb/ksu/update 2>/dev/null;
+    fi;
+  fi;
+
+  rm -rf "$moddir";
+  mkdir -p "$moddir" 2>/dev/null || {
+    ui_print "[-] /data is not mounted - skipping modules";
+    [ "$umountksu" ] && umount /data/adb/modules_update 2>/dev/null;
+    return 0;
+  };
+
+  # Copy the helper module tree. -L because the payload must be real
+  # files: a symlink would break once the update image is unmounted.
+  cp -rfL "$AKHOME/modules/." "$moddir/" 2>/dev/null;
+  chmod 755 "$moddir/post-fs-data.sh" 2>/dev/null;
+  touch "$moddir/update" 2>/dev/null;
+
+  # KernelSU-Next keeps ksud outside the module store; install it from
+  # the manager APK now, or module hooks have nothing to run them.
+  if [ ! -f /data/adb/ksud ]; then
+    for apk in /data/app/*/com.rifsxd.ksunext* /data/app/*/me.weishu.kernelsu*; do
+      [ -d "$apk" ] || continue;
+      for so in "$apk"/lib/*/libksud.so; do
+        [ -f "$so" ] && cp -f "$so" /data/adb/ksud && chmod 755 /data/adb/ksud && break 2;
+      done;
+    done;
+  fi;
+
+  ui_print "    $(find "$moddir" -name '*.ko' 2>/dev/null | wc -l) modules -> $moddir";
+  ui_print "    they activate after the first boot with KernelSU";
+
+  [ "$umountksu" ] && umount /data/adb/modules_update 2>/dev/null;
+  return 0;
+}
+
 ## AnyKernel install
 ui_print " ";
 ui_print "==========================================";
@@ -49,9 +125,12 @@ ui_print " ";
 
 # Split the existing boot image, patch the ramdisk (AVB/verity),
 # then repack and flash. write_boot handles both steps.
-# Image.gz-dtb is used when the DTB is appended after Image.gz,
-# otherwise Image.gz; ak3-core picks whichever file is present.
+# Image.gz is shipped, not Image.gz-dtb: this tree leaves
+# CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE unset, so the stock boot.img's
+# own kernel_dtb must stay in place.
 write_boot;
+
+install_modules;
 
 ui_print " ";
 ui_print "[-] Flashing finished successfully!";
