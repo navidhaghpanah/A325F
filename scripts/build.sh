@@ -76,12 +76,9 @@ fi
 mkdir -p "${OUT_DIR}"
 bash "${BASE_DIR}/scripts/merge_configs.sh" "${KERNEL_DIR}" "${DEFCONFIG}" "${ENABLE_KSU}" "${OUT_DIR}"
 
-# 5b. KernelSU patches seven kernel files while its Kbuild is parsed.
-# Do that now, before the compiler runs, or fs/ and security/ objects get
-# built from unpatched sources and the link fails.
-if [ "${ENABLE_KSU}" = "true" ] && [ -e "${KERNEL_DIR}/drivers/kernelsu/Kbuild" ]; then
-    bash "${BASE_DIR}/scripts/apply_ksu_backports.sh" "${KERNEL_DIR}" "${OUT_DIR}"
-fi
+# (KernelSU's seven source backports are applied at the end of
+#  merge_configs.sh, i.e. immediately after the line above. Single call
+#  site shared by this script and the GitHub workflow.)
 
 # 6. Compile
 echo "=========================================================="

@@ -114,3 +114,24 @@ fi
 echo "=========================================="
 echo "[✓] Configuration merged and finalised: ${CONFIG_FILE}"
 echo "=========================================="
+
+# ========================================================
+# 3b. Apply KernelSU's in-tree backports
+#
+# KernelSU's Kbuild is not a normal Kbuild: while it is being parsed it
+# $(shell sed ...)-patches seven kernel source files, adding backports
+# that 4.14 lacks (path_umount, seccomp filter_count, selinux_inode,
+# selinux_cred). fs/ and security/ are compiled long before drivers/, so
+# if that parsing only happens during the real build, those objects are
+# built from UNPATCHED sources and the link dies with:
+#
+#     undefined reference to `path_umount`
+#
+# Parsing drivers/kernelsu/ once - deliberately, now that .config exists
+# and before the first object is produced - puts all seven backports in
+# place in time. This lives here rather than in a separate workflow step
+# so that CI and local builds share exactly one code path.
+# ========================================================
+if [ "${ENABLE_KSU}" = "true" ] && [ -e "${KERNEL_DIR}/drivers/kernelsu/Kbuild" ]; then
+    bash "${SCRIPT_DIR}/apply_ksu_backports.sh" "${KERNEL_DIR}" "${OUT_DIR}"
+fi
