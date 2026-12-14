@@ -4,9 +4,19 @@
 #
 # Produces a flashable ZIP that TWRP can install.
 # Layout (AK3 convention):
-#   Image.gz      - kernel image (MTK boot.img has the DTB already)
-#   modules/      - every compiled .ko, systemless-installed by AK3
+#   Image.gz      - kernel image (MTK boot.img already carries the DTB)
+#   modules/      - a prebuilt kernel-helper module, see below
 #   tools/, META-INF/, anykernel.sh - from osm0sis/AnyKernel3
+#
+# Why the helper module is prebuilt here instead of relying on
+# AK3's do.systemless:
+#
+#   AK3 only sets up the helper module when it detects Magisk or
+#   *upstream* KernelSU, by testing for /data/data/me.weishu.kernelsu.
+#   We ship KernelSU-Next, whose manager is com.rifsxd.ksunext, so that
+#   test always fails and the .ko files would never reach the device.
+#   Shipping our own module.prop/post-fs-data.sh makes the .ko install
+#   independent of which manager (or none) is installed.
 # ========================================================
 
 set -euo pipefail
@@ -44,10 +54,16 @@ cp "${AK3_TEMPLATE_DIR}/anykernel.sh" "${AK3_WORK_DIR}/anykernel.sh"
 # The A325F boot image is boot.img v2: kernel + appended MTK DTB.
 # AnyKernel3 flashes Image.gz/Image verbatim into the boot partition,
 # so the image we ship must be exactly what the kernel produced.
+#
+# Image.gz, NOT Image.gz-dtb, is the correct choice here: this tree has
+# CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE unset, so Image.gz carries no DTB
+# and the stock boot.img's own kernel_dtb stays untouched. Shipping an
+# Image.gz-dtb would delete that stock DTB (ak3-core.sh: *-dtb) and
+# install ours - which the workflow does not even build.
 IMAGE_FOUND=false
 for img in "${OUT_DIR}/arch/arm64/boot/Image.gz" \
-           "${OUT_DIR}/arch/arm64/boot/Image.gz-dtb" \
-           "${OUT_DIR}/arch/arm64/boot/Image"; do
+           "${OUT_DIR}/arch/arm64/boot/Image" \
+           "${OUT_DIR}/arch/arm64/boot/Image.gz-dtb"; do
     if [ -f "$img" ]; then
         echo "[+] Kernel image: $img"
         cp "$img" "${AK3_WORK_DIR}/Image.gz"
@@ -60,6 +76,23 @@ if [ "$IMAGE_FOUND" = false ]; then
     echo "[!] Error: no kernel image found in ${OUT_DIR}/arch/arm64/boot/"
     echo "    Build first: make Image.gz (see Compile step)"
     exit 1
+fi
+
+# Compute the kernel version string early: the helper module's
+# post-fs-data.sh compares it against /proc/version and removes itself
+# when the kernel no longer matches. That is what AK3 does internally,
+# and it is why a stale module can never clash with a new kernel.
+KVER="$(strings "${AK3_WORK_DIR}/Image.gz" 2>/dev/null \
+        | grep -m1 -E '^Linux version [0-9]' || true)"
+if [ -z "${KVER}" ]; then
+    # image is gzip-compressed; decompress and retry
+    KVER="$(gzip -dc "${AK3_WORK_DIR}/Image.gz" 2>/dev/null \
+            | strings | grep -m1 -E '^Linux version [0-9]' || true)"
+fi
+if [ -n "${KVER}" ]; then
+    echo "[+] Kernel version: ${KVER}"
+else
+    echo "[!] Warning: could not read the kernel version string"
 fi
 
 # Toolchain, if this script has to compile or install anything itself.
@@ -107,51 +140,122 @@ else
     echo "[!] Warning: the kernel has no modules - continuing"
 fi
 
+# --------------------------------------------------------
+# Build the kernel-helper module
+#
+# AnyKernel3 README, step 2: "Place ... module files in /modules
+# (with the full path like /modules/system/lib/modules)". The contents of
+# modules/ are copied verbatim into the manager's module directory, so the
+# .ko files have to sit under system/lib/modules/ or they land somewhere
+# the kernel never looks.
+# --------------------------------------------------------
+MODULES_STAGE="${AK3_WORK_DIR}/modules/system/lib/modules"
+
 if [ -d "${MODULES_DIR}" ]; then
     echo "[+] Packing kernel modules..."
-    # AnyKernel3's "do.systemless" path copies the whole modules/ tree
-    # (kernel/*.ko + modules.dep/.alias/...) into the helper module, and
-    # modprobe needs those index files, so ship the full prefix tree.
-    MODULE_PREFIX="$(cd "${MODULES_DIR}/lib/modules" && ls -d */ 2>/dev/null | head -1 | tr -d /)"
+    MODULE_PREFIX="$(cd "${MODULES_DIR}/lib/modules" 2>/dev/null && ls -d */ 2>/dev/null | head -1 | tr -d / || true)"
     if [ -n "${MODULE_PREFIX}" ] && [ -d "${MODULES_DIR}/lib/modules/${MODULE_PREFIX}" ]; then
-        mkdir -p "${AK3_WORK_DIR}/modules"
+        mkdir -p "${MODULES_STAGE}"
         # `make modules_install` always drops `build` and `source` symlinks
         # here, pointing at the whole kernel source tree. `cp -a` preserves
         # them and `zip -r` FOLLOWS symlinks, so the archive silently tried
         # to swallow the entire kernel tree and the runner OOM-killed zip
-        # (exit 143). Install to the device with modules.dep only - the
-        # symlinks are build-host artefacts and must never be shipped.
+        # (exit 143). They are build-host artefacts; never ship them.
         tar -C "${MODULES_DIR}/lib/modules/${MODULE_PREFIX}" \
             --exclude=build --exclude=source -cf - . \
-            | tar -C "${AK3_WORK_DIR}/modules" -xf -
-        echo "    $(find "${AK3_WORK_DIR}/modules" -name '*.ko' | wc -l) modules (+ depmod index)"
-        echo "    no build/source symlinks: $(find "${AK3_WORK_DIR}/modules" -type l | wc -l) symlinks"
+            | tar -C "${MODULES_STAGE}" -xf -
+        echo "    $(find "${MODULES_STAGE}" -name '*.ko' | wc -l) modules (+ depmod index)"
     else
-        mkdir -p "${AK3_WORK_DIR}/modules"
-        find "${MODULES_DIR}" -name "*.ko" -exec cp {} "${AK3_WORK_DIR}/modules/" \;
-        echo "    $(find "${AK3_WORK_DIR}/modules" -name '*.ko' | wc -l) modules (no depmod index)"
+        mkdir -p "${MODULES_STAGE}"
+        find "${MODULES_DIR}" -name "*.ko" -exec cp {} "${MODULES_STAGE}/" \;
+        echo "    $(find "${MODULES_STAGE}" -name '*.ko' | wc -l) modules (no depmod index)"
     fi
+
+    # .ko files must be loadable exactly as modprobe will ask for them.
+    # An external Wi-Fi adapter or BadUSB payload silently does nothing
+    # when its .ko is missing, and that is invisible until you are on the
+    # device - so report it in the build log.
+    echo "    NetHunter-critical modules:"
+    for drv in ath9k_htc carl9170 rtl8187 rtl8192cu r8188eu \
+               rt2800usb mt7601u zd1211rw btusb rtl8152 rtl8150; do
+        if find "${MODULES_STAGE}" -name "${drv}.ko" -print -quit 2>/dev/null | grep -q .; then
+            echo "        [✓] ${drv}.ko"
+        else
+            echo "        [-] ${drv}.ko NOT built"
+        fi
+    done
+
+    # The helper module's identity. AK3's own do.systemless path would
+    # generate these; we generate them ourselves so installation does not
+    # depend on AK3 recognising the KernelSU manager.
+    cat > "${AK3_WORK_DIR}/modules/module.prop" <<EOF
+id=ak3-helper
+name=AK3 Helper Module
+version=${KVER#Linux version }
+versionCode=1
+author=AnyKernel3
+description=Kernel modules for Kali NetHunter on SM-A325F (KernelSU-Next)
+EOF
+
+    # Remove the helper when the running kernel stops matching. Without
+    # this, flashing a different kernel leaves stale .ko files behind that
+    # can fail to load or shadow the built-in drivers.
+    cat > "${AK3_WORK_DIR}/modules/post-fs-data.sh" <<'EOF'
+#!/system/bin/sh
+MODDIR=${0%/*}
+{
+  echo "$(cat /proc/version)"
+} > /dev/null 2>&1
+if [ -f "$MODDIR/version" ] && [ "$(cat /proc/version)" != "$(cat "$MODDIR/version")" ]; then
+  rm -rf "$MODDIR"
+  exit 0
+fi
+rm -f "$MODDIR/update"
+EOF
+
+    # post-fs-data.sh compares /proc/version against this file verbatim.
+    if [ -n "${KVER}" ]; then
+        printf '%s\n' "${KVER}" > "${AK3_WORK_DIR}/modules/version"
+    fi
+    chmod 755 "${AK3_WORK_DIR}/modules/post-fs-data.sh" 2>/dev/null || true
+    touch "${AK3_WORK_DIR}/modules/update"
+
+    echo "    helper module: module.prop + post-fs-data.sh + version"
 fi
 
+# --------------------------------------------------------
 # Device check + flashable ZIP
+# --------------------------------------------------------
 cd "${AK3_WORK_DIR}"
 ZIP_PATH="${OUTPUT_ZIP_DIR}/${ZIP_NAME}"
+ZIP_ENTRIES=(anykernel.sh Image.gz META-INF tools modules)
+
+# Sanity-check what is about to be shipped before spending time zipping.
+if [ ! -s "${AK3_WORK_DIR}/Image.gz" ]; then
+    echo "[!] Error: Image.gz is empty"
+    exit 1
+fi
+if [ -d "${AK3_WORK_DIR}/modules" ] && \
+   [ -z "$(find "${AK3_WORK_DIR}/modules" -name '*.ko' -print -quit 2>/dev/null)" ]; then
+    echo "[!] Error: modules/ has no .ko files - adapter drivers would be missing"
+    exit 1
+fi
+
 create_zip() {
     # -y stores symlinks as symlinks instead of following them. Without it a
     # single stray link (e.g. modules/build -> kernel source) makes zip walk
     # the whole tree and get OOM-killed (exit 143, no message).
     if command -v zip >/dev/null 2>&1; then
-        zip -r9y "${ZIP_PATH}" \
-            anykernel.sh Image.gz META-INF tools modules \
+        zip -r9y "${ZIP_PATH}" "${ZIP_ENTRIES[@]}" \
             -x '*.git*' '*placeholder*' >/dev/null && return 0
     fi
     # Fallback for environments where the zip binary is missing or
     # gets OOM-killed; python3 is part of the build dependencies anyway.
     command -v python3 >/dev/null 2>&1 || return 1
-    python3 - "${ZIP_PATH}" <<'PY'
+    python3 - "${ZIP_PATH}" "${ZIP_ENTRIES[@]}" <<'PY'
 import os, sys, zipfile
 out = sys.argv[1]
-entries = ["anykernel.sh", "Image.gz", "META-INF", "tools", "modules"]
+entries = sys.argv[2:]
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
     for entry in entries:
         if os.path.islink(entry):
@@ -164,9 +268,9 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
                              if not os.path.islink(os.path.join(root, d)))
             zf.write(root, os.path.relpath(root, ".") + "/")
             for f in sorted(files):
-                if f.endswith(".git") or "placeholder" in f:
-                    continue
                 p = os.path.join(root, f)
+                if f.endswith(".git") or "placeholder" in f or os.path.islink(p):
+                    continue
                 zf.write(p, os.path.relpath(p, "."))
 PY
 }
@@ -182,7 +286,17 @@ fi
     exit 1
 }
 
+# Report what actually made it into the archive, so a silently empty
+# modules/ or a missing Image.gz is visible in the CI log.
+echo "[-] Archive contents:"
+unzip -l "${ZIP_PATH}" 2>/dev/null \
+    | awk '/Image\.gz$/ {img=$1} /\.ko$/ {ko++} END {
+        printf "    Image.gz: %s bytes\n", (img ? img : "MISSING")
+        printf "    .ko files: %d\n", ko+0
+      }' || true
+
 echo "=========================================="
 echo "[✓] Flashable AnyKernel3 zip created:"
 echo "    -> ${OUTPUT_ZIP_DIR}/${ZIP_NAME}"
+echo "    $(du -h "${ZIP_PATH}" | cut -f1)"
 echo "=========================================="
