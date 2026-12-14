@@ -203,10 +203,11 @@ EOF
     cat > "${AK3_WORK_DIR}/modules/post-fs-data.sh" <<'EOF'
 #!/system/bin/sh
 MODDIR=${0%/*}
-{
-  echo "$(cat /proc/version)"
-} > /dev/null 2>&1
-if [ -f "$MODDIR/version" ] && [ "$(cat /proc/version)" != "$(cat "$MODDIR/version")" ]; then
+# Remove the helper when the running kernel is not the one it was built
+# for. If no version file was shipped, remove it instead of keeping it:
+# a stale module shadowing the new kernel's drivers is worse than no
+# module at all, and the user can simply reflash the correct ZIP.
+if [ ! -f "$MODDIR/version" ] || [ "$(cat /proc/version)" != "$(cat "$MODDIR/version")" ]; then
   rm -rf "$MODDIR"
   exit 0
 fi
@@ -214,8 +215,12 @@ rm -f "$MODDIR/update"
 EOF
 
     # post-fs-data.sh compares /proc/version against this file verbatim.
-    if [ -n "${KVER}" ]; then
-        printf '%s\n' "${KVER}" > "${AK3_WORK_DIR}/modules/version"
+    # Always write it, even empty: the script treats a missing file as
+    # "not my kernel" and removes the module, so an unreadable version
+    # string must not leave the file absent by accident.
+    printf '%s\n' "${KVER}" > "${AK3_WORK_DIR}/modules/version"
+    if [ -z "${KVER}" ]; then
+        echo "    [!] version file empty - module will self-remove on first boot"
     fi
     chmod 755 "${AK3_WORK_DIR}/modules/post-fs-data.sh" 2>/dev/null || true
     touch "${AK3_WORK_DIR}/modules/update"
