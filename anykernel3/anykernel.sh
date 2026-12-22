@@ -1,9 +1,11 @@
 ### AnyKernel3 Configuration for Samsung Galaxy A32 4G (SM-A325F)
 ### Kali NetHunter Kernel Edition
 ###
-### Variable names MUST stay lowercase (block, is_slot_device,
-### ramdisk_compression, patch_vbmeta_flag) - that is what ak3-core.sh reads.
-### The previous version used uppercase names, which AnyKernel3 ignored.
+### NOTE: the boot partition is configured via the UPPERCASE variable BLOCK
+### below. Current AnyKernel3 (osm0sis/master) reads BLOCK inside flash_boot();
+### a lowercase "block=" is silently ignored and flashing aborts with
+### "Unable to determine partition. Aborting...". The other flags
+### (is_slot_device, ramdisk_compression, patch_vbmeta_flag) are read as written.
 
 properties() { '
 kernel.string=Kali NetHunter Kernel for Samsung Galaxy A32 4G (SM-A325F)
