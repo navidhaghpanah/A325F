@@ -21,10 +21,10 @@ on:
         default: true
 jobs:
   build:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Maximize Build Space
         run: |
           sudo rm -rf /usr/share/dotnet
@@ -111,7 +111,7 @@ jobs:
         run: |
           bash scripts/package_anykernel.sh kernel out releases
       - name: Upload Kernel Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: NetHunter-Kernel-A325F
           path: releases/*.zip
