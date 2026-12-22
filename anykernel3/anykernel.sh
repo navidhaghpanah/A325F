@@ -31,7 +31,15 @@ set_perm_recursive 0 0 750 750 $RAMDISK/init* $RAMDISK/sbin;
 
 ## boot shell variables
 # Samsung MTK devices: /dev/block/by-name/boot, not A/B
-block=/dev/block/by-name/boot;
+# Auto-detect the boot block instead of hardcoding one path. On this
+# MTK/Samsung TWRP the canonical /dev/block/by-name/boot symlink is not
+# always present (the real node lives under /dev/block/bootdevice/by-name/
+# or another prefix), so a hardcoded block= made AK3 abort with
+# "Unable to determine partition. Aborting." Leaving block empty lets
+# ak3-core.sh's find_block() search the common locations for us.
+block=;
+blockname=boot;
+blockdev="/dev/block/by-name/boot /dev/block/bootdevice/by-name/boot";
 is_slot_device=0;
 ramdisk_compression=auto;
 patch_vbmeta_flag=auto;
