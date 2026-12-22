@@ -31,7 +31,41 @@ set_perm_recursive 0 0 750 750 $RAMDISK/init* $RAMDISK/sbin;
 
 ## boot shell variables
 # Samsung MTK devices: /dev/block/by-name/boot, not A/B
-block=/dev/block/by-name/boot;
+# Auto-detect the boot block instead of hardcoding one path. On this
+# MTK/Samsung TWRP the canonical /dev/block/by-name/boot symlink is not
+# always present (the real node lives under /dev/block/bootdevice/by-name/
+# or another prefix), so a hardcoded block= made AK3 abort with
+# "Unable to determine partition. Aborting." Leaving block empty lets
+# ak3-core.sh's find_block() search the common locations for us. We also
+# resolve the block ourselves (see find_boot_block + the call just before
+# write_boot) so even deep MTK layouts like /dev/block/platform/<soc>/by-name/
+# boot - which AK3's shallow find_block misses - are handled.
+block=;
+blockname=boot;
+blockdev="/dev/block/by-name/boot /dev/block/bootdevice/by-name/boot";
+
+# Runtime boot-block probe. Runs on the device at flash time (TWRP recovery
+# shell), not during the CI build. Tries, in order:
+#   1) the usual by-name nodes (handles bootdevice/by-name and friends)
+#   2) one- and two-level by-name globs (MediaTek platform/<soc>/by-name)
+#   3) a full recursive scan of /dev/block for any *by-name/boot node
+# Prints the resolved block device path on stdout, or nothing if not found.
+find_boot_block() {
+  local b p
+  for b in /dev/block/by-name/boot /dev/block/bootdevice/by-name/boot \
+           /dev/block/platform/*/by-name/boot \
+           /dev/block/platform/*/*/by-name/boot \
+           /dev/block/soc/*/by-name/boot \
+           /dev/block/*/by-name/boot; do
+    for p in $b; do
+      [ -b "$p" ] && { readlink -f "$p"; return; }
+    done
+  done
+  # deepest fallback: scan the whole tree for a by-name/boot node
+  b=$(find /dev/block -type b -o -type l 2>/dev/null | grep -E '/by-name/boot$' | head -n1)
+  [ -n "$b" ] && { readlink -f "$b"; return; }
+  return 1
+}
 is_slot_device=0;
 ramdisk_compression=auto;
 patch_vbmeta_flag=auto;
@@ -128,6 +162,15 @@ ui_print " ";
 # Image.gz is shipped, not Image.gz-dtb: this tree leaves
 # CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE unset, so the stock boot.img's
 # own kernel_dtb must stay in place.
+# Resolve the boot block ourselves first so AK3 uses our (deeper) detection
+# instead of aborting with "Unable to determine partition" when its own
+# find_block() cannot locate the node.
+[ -z "$block" ] && block=$(find_boot_block);
+if [ -z "$block" ]; then
+  ui_print "[-] Could not locate the boot partition automatically.";
+  ui_print "[-] Please report the output of: ls -l /dev/block/by-name/ | grep boot";
+  abort;
+fi
 write_boot;
 
 install_modules;
