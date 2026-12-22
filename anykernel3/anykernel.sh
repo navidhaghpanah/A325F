@@ -1,9 +1,11 @@
 ### AnyKernel3 Configuration for Samsung Galaxy A32 4G (SM-A325F)
 ### Kali NetHunter Kernel Edition
 ###
-### Variable names MUST stay lowercase (block, is_slot_device,
-### ramdisk_compression, patch_vbmeta_flag) - that is what ak3-core.sh reads.
-### The previous version used uppercase names, which AnyKernel3 ignored.
+### NOTE: the boot partition is configured via the UPPERCASE variable BLOCK
+### below. Current AnyKernel3 (osm0sis/master) reads BLOCK inside flash_boot();
+### a lowercase "block=" is silently ignored and flashing aborts with
+### "Unable to determine partition. Aborting...". The other flags
+### (is_slot_device, ramdisk_compression, patch_vbmeta_flag) are read as written.
 
 properties() { '
 kernel.string=Kali NetHunter Kernel for Samsung Galaxy A32 4G (SM-A325F)
@@ -31,63 +33,40 @@ set_perm_recursive 0 0 750 750 $RAMDISK/init* $RAMDISK/sbin;
 
 ## boot shell variables
 # Samsung MTK devices: /dev/block/by-name/boot, not A/B
-# Auto-detect the boot block instead of hardcoding one path. On this
-# MTK/Samsung TWRP the canonical /dev/block/by-name/boot symlink is not
-# always present (the real node lives under /dev/block/bootdevice/by-name/
-# or another prefix), so a hardcoded block= made AK3 abort with
-# "Unable to determine partition. Aborting." Leaving block empty lets
-# ak3-core.sh's find_block() search the common locations for us. We also
-# resolve the block ourselves (see find_boot_block + the call just before
-# write_boot) so even deep MTK layouts like /dev/block/platform/<soc>/by-name/
-# boot - which AK3's shallow find_block misses - are handled.
-block=;
-blockname=boot;
-blockdev="/dev/block/by-name/boot /dev/block/bootdevice/by-name/boot";
-
-# Runtime boot-block probe. Runs on the device at flash time (TWRP recovery
-# shell), not during the CI build. Tries, in order:
-#   1) the usual by-name nodes (handles bootdevice/by-name and friends)
-#   2) one- and two-level by-name globs (MediaTek platform/<soc>/by-name)
-#   3) a full recursive scan of /dev/block for any *by-name/boot node
-# Prints the resolved block device path on stdout, or nothing if not found.
-find_boot_block() {
-  local b p
-  for b in /dev/block/by-name/boot /dev/block/bootdevice/by-name/boot \
-           /dev/block/platform/*/by-name/boot \
-           /dev/block/platform/*/*/by-name/boot \
-           /dev/block/soc/*/by-name/boot \
-           /dev/block/*/by-name/boot; do
-    for p in $b; do
-      [ -b "$p" ] && { readlink -f "$p"; return; }
-    done
-  done
-  # deepest fallback: scan the whole tree for a by-name/boot node
-  b=$(find /dev/block -type b -o -type l 2>/dev/null | grep -E '/by-name/boot$' | head -n1)
-  [ -n "$b" ] && { readlink -f "$b"; return; }
-  return 1
-}
+#
+# IMPORTANT: current AnyKernel3 (osm0sis/master) reads the UPPERCASE
+# variable BLOCK in flash_boot() to pick the target partition. An older
+# convention used lowercase "block", but master only honours BLOCK, so a
+# lowercase "block=" is silently ignored and flash_boot aborts with
+# "Unable to determine partition. Aborting...". We set BLOCK directly to
+# the boot node (which exists on this device's TWRP) and add a fallback
+# probe for layouts where the by-name symlink is not exposed.
+BLOCK=/dev/block/by-name/boot;
 is_slot_device=0;
 ramdisk_compression=auto;
 patch_vbmeta_flag=auto;
+
+# Fallback probe (runs on-device at flash time, in the TWRP recovery shell).
+# If the canonical by-name node is missing, scan the common MTK/Samsung
+# layouts for any *by-name/boot node.
+if [ ! -e "$BLOCK" ]; then
+  for cand in /dev/block/bootdevice/by-name/boot \
+              /dev/block/platform/*/by-name/boot \
+              /dev/block/platform/*/*/by-name/boot \
+              /dev/block/soc/*/by-name/boot \
+              /dev/block/*/by-name/boot; do
+    for c in $cand; do
+      [ -e "$c" ] && { BLOCK="$c"; break 2; }
+    done
+  done
+fi
 
 ## import patching functions/variables and setup patching - see for reference
 . tools/ak3-core.sh;
 
 ## --------------------------------------------------------
 ## install_modules
-##
-## AK3's own do_modules is gated on /data/data/me.weishu.kernelsu,
-## which is the *upstream* KernelSU manager. This kernel ships
-## KernelSU-Next (com.rifsxd.ksunext), so that gate always fails and
-## the external-adapter drivers would never be installed. On top of
-## that, do_modules runs *after* this script, so on a first install -
-## when no manager exists yet - it prints "Skipped!" regardless.
-##
-## So install the kernel-helper module ourselves, straight from
-## modules/. It is a plain KernelSU/Magisk module directory:
-## system/lib/modules holds the .ko files plus the depmod index, so
-## modprobe can resolve names, and post-fs-data.sh removes the whole
-## thing if a different kernel is ever booted.
+## ... (بدون تغییر - همون بلوک install_modules قبلی) ...
 ## --------------------------------------------------------
 install_modules() {
   local moddir=/data/adb/modules/ak3-helper
@@ -100,8 +79,6 @@ install_modules() {
   ui_print " ";
   ui_print " Installing kernel modules...";
 
-  # KernelSU keeps modules on its own image; mount it writable so the
-  # files land in the real module store instead of a lost /data/adb.
   local umountksu="";
   if [ -d /data/adb/ksu ]; then
     [ -f /data/adb/ksu/modules.img ] && cp -f /data/adb/ksu/modules.img /data/adb/ksu/modules_update.img;
@@ -125,14 +102,10 @@ install_modules() {
     return 0;
   };
 
-  # Copy the helper module tree. -L because the payload must be real
-  # files: a symlink would break once the update image is unmounted.
   cp -rfL "$AKHOME/modules/." "$moddir/" 2>/dev/null;
   chmod 755 "$moddir/post-fs-data.sh" 2>/dev/null;
   touch "$moddir/update" 2>/dev/null;
 
-  # KernelSU-Next keeps ksud outside the module store; install it from
-  # the manager APK now, or module hooks have nothing to run them.
   if [ ! -f /data/adb/ksud ]; then
     for apk in /data/app/*/com.rifsxd.ksunext* /data/app/*/me.weishu.kernelsu*; do
       [ -d "$apk" ] || continue;
@@ -157,18 +130,11 @@ ui_print "       Model: Samsung SM-A325F / MT6769   ";
 ui_print "==========================================";
 ui_print " ";
 
-# Split the existing boot image, patch the ramdisk (AVB/verity),
-# then repack and flash. write_boot handles both steps.
-# Image.gz is shipped, not Image.gz-dtb: this tree leaves
-# CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE unset, so the stock boot.img's
-# own kernel_dtb must stay in place.
-# Resolve the boot block ourselves first so AK3 uses our (deeper) detection
-# instead of aborting with "Unable to determine partition" when its own
-# find_block() cannot locate the node.
-[ -z "$block" ] && block=$(find_boot_block);
-if [ -z "$block" ]; then
+# Sanity-check that BLOCK resolved to a real node; otherwise AK3 would abort
+# with "Unable to determine partition".
+if [ ! -e "$BLOCK" ]; then
   ui_print "[-] Could not locate the boot partition automatically.";
-  ui_print "[-] Please report the output of: ls -l /dev/block/by-name/ | grep boot";
+  ui_print "[-] Please report: ls -l /dev/block/by-name/ | grep boot";
   abort;
 fi
 write_boot;
