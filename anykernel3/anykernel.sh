@@ -109,18 +109,63 @@ install_modules() {
     fi;
   fi;
 
-  rm -rf "$moddir";
-  mkdir -p "$moddir" 2>/dev/null || {
-    ui_print "[-] /data is not mounted - skipping modules";
+  # Stage and validate the module before replacing any working copy.
+  # Keep the stage/backup beside moddir so renames stay on one filesystem.
+  local stagedir="${moddir}.tmp.$";
+  local backupdir="${moddir}.old.$";
+  local expected_modules actual_modules;
+  rm -rf "$stagedir" "$backupdir" 2>/dev/null;
+  mkdir -p "$stagedir" 2>/dev/null || {
+    ui_print "[-] Could not create a staging directory for kernel modules";
     [ "$umountksu" ] && umount /data/adb/modules_update 2>/dev/null;
-    return 0;
+    return 1;
   };
 
   # Copy the helper module tree. -L because the payload must be real
   # files: a symlink would break once the update image is unmounted.
-  cp -rfL "$AKHOME/modules/." "$moddir/" 2>/dev/null;
-  chmod 755 "$moddir/post-fs-data.sh" 2>/dev/null;
-  touch "$moddir/update" 2>/dev/null;
+  if ! cp -rfL "$AKHOME/modules/." "$stagedir/" 2>/dev/null; then
+    ui_print "[-] Could not copy kernel modules; existing install was kept";
+    rm -rf "$stagedir" 2>/dev/null;
+    [ "$umountksu" ] && umount /data/adb/modules_update 2>/dev/null;
+    return 1;
+  fi;
+
+  expected_modules="$(find "$AKHOME/modules" -name '*.ko' 2>/dev/null | wc -l)";
+  actual_modules="$(find "$stagedir" -name '*.ko' 2>/dev/null | wc -l)";
+  if [ "$actual_modules" -ne "$expected_modules" ] || [ ! -f "$stagedir/post-fs-data.sh" ]; then
+    ui_print "[-] Staged kernel modules are incomplete; existing install was kept";
+    rm -rf "$stagedir" 2>/dev/null;
+    [ "$umountksu" ] && umount /data/adb/modules_update 2>/dev/null;
+    return 1;
+  fi;
+
+  chmod 755 "$stagedir/post-fs-data.sh" 2>/dev/null || {
+    ui_print "[-] Could not set module hook permissions; existing install was kept";
+    rm -rf "$stagedir" 2>/dev/null;
+    [ "$umountksu" ] && umount /data/adb/modules_update 2>/dev/null;
+    return 1;
+  };
+  touch "$stagedir/update" 2>/dev/null || {
+    ui_print "[-] Could not mark the module for update; existing install was kept";
+    rm -rf "$stagedir" 2>/dev/null;
+    [ "$umountksu" ] && umount /data/adb/modules_update 2>/dev/null;
+    return 1;
+  };
+
+  if [ -e "$moddir" ] && ! mv "$moddir" "$backupdir" 2>/dev/null; then
+    ui_print "[-] Could not preserve the existing module install";
+    rm -rf "$stagedir" 2>/dev/null;
+    [ "$umountksu" ] && umount /data/adb/modules_update 2>/dev/null;
+    return 1;
+  fi;
+  if ! mv "$stagedir" "$moddir" 2>/dev/null; then
+    ui_print "[-] Could not activate staged modules; restoring the previous install";
+    [ -e "$backupdir" ] && mv "$backupdir" "$moddir" 2>/dev/null;
+    rm -rf "$stagedir" 2>/dev/null;
+    [ "$umountksu" ] && umount /data/adb/modules_update 2>/dev/null;
+    return 1;
+  fi;
+  rm -rf "$backupdir" 2>/dev/null;
 
   # KernelSU-Next keeps ksud outside the module store; install it from
   # the manager APK now, or module hooks have nothing to run them.
@@ -162,7 +207,7 @@ if [ ! -e "$BLOCK" ]; then
 fi
 write_boot;
 
-install_modules;
+install_modules || abort;
 
 ui_print " ";
 ui_print "[-] Flashing finished successfully!";
