@@ -111,8 +111,8 @@ install_modules() {
 
   # Stage and validate the module before replacing any working copy.
   # Keep the stage/backup beside moddir so renames stay on one filesystem.
-  local stagedir="${moddir}.tmp.$";
-  local backupdir="${moddir}.old.$";
+  local stagedir="${moddir}.tmp";
+  local backupdir="${moddir}.old";
   local expected_modules actual_modules;
   rm -rf "$stagedir" "$backupdir" 2>/dev/null;
   mkdir -p "$stagedir" 2>/dev/null || {
