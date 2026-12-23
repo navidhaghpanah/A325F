@@ -114,7 +114,16 @@ install_modules() {
   local stagedir="${moddir}.tmp";
   local backupdir="${moddir}.old";
   local expected_modules actual_modules;
-  rm -rf "$stagedir" "$backupdir" 2>/dev/null;
+  rm -rf "$stagedir" 2>/dev/null;
+  if [ ! -e "$moddir" ] && [ -e "$backupdir" ]; then
+    mv "$backupdir" "$moddir" 2>/dev/null || {
+      ui_print "[-] Could not restore the previous module install";
+      [ "$umountksu" ] && umount /data/adb/modules_update 2>/dev/null;
+      return 1;
+    };
+  elif [ -e "$moddir" ] && [ -e "$backupdir" ]; then
+    rm -rf "$backupdir" 2>/dev/null;
+  fi;
   mkdir -p "$stagedir" 2>/dev/null || {
     ui_print "[-] Could not create a staging directory for kernel modules";
     [ "$umountksu" ] && umount /data/adb/modules_update 2>/dev/null;
