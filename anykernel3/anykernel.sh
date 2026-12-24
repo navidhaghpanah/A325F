@@ -27,6 +27,10 @@ supported.vendorpatchlevels=
 ## AnyKernel install
 ## boot files attributes
 boot_attributes() {
+# setup_ak runs this at source time. This zip ships no /ramdisk files,
+# so the directory is already gone (setup_ak removes the empty placeholder
+# tree) - skip instead of chown/find-ing a path that does not exist.
+[ -d "$RAMDISK" ] || return 0;
 set_perm_recursive 0 0 755 644 $RAMDISK/*;
 set_perm_recursive 0 0 750 750 $RAMDISK/init* $RAMDISK/sbin;
 } # end attributes
@@ -202,11 +206,6 @@ ui_print "       Model: Samsung SM-A325F / MT6769   ";
 ui_print "==========================================";
 ui_print " ";
 
-# Split the existing boot image, patch the ramdisk (AVB/verity),
-# then repack and flash. write_boot handles both steps.
-# Image.gz is shipped, not Image.gz-dtb: this tree leaves
-# CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE unset, so the stock boot.img's
-# own kernel_dtb must stay in place.
 # Sanity-check that BLOCK resolved to a real node; otherwise AK3 would abort
 # with "Unable to determine partition".
 if [ ! -e "$BLOCK" ]; then
@@ -214,7 +213,29 @@ if [ ! -e "$BLOCK" ]; then
   ui_print "[-] Please report: ls -l /dev/block/by-name/ | grep boot";
   abort;
 fi
-write_boot;
+
+# Kernel-only install via the split path (no ramdisk changes in this zip):
+#
+#   split_boot  - dd the boot partition to boot.img and unpack it into
+#                 split_img/ (kernel, kernel_dtb, ramdisk.cpio, header).
+#   flash_boot  - drop our Image.gz in as the kernel, repack against the
+#                 original header/ramdisk/kernel_dtb, and write it back.
+#
+# This pair is MANDATORY, in this order. write_boot (= repack_ramdisk +
+# flash_boot) without a preceding split_boot/dump_boot was exactly the
+# "Repacking image failed. Aborting..." flash error: boot.img and
+# split_img/ would never exist, so magiskboot repack (ak3-core.sh) had
+# no source image to read. split_boot/flash_boot also skip the ramdisk
+# unpack/repack round trip entirely, which is what we want since this
+# package ships no /ramdisk files - the stock ramdisk.cpio only
+# round-trips through magiskboot's recompress-to-original-format.
+#
+# Image.gz is shipped, not Image.gz-dtb: this tree leaves
+# CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE unset, so the stock boot.img's
+# own kernel_dtb must stay in place. flash_boot keeps it: it only drops
+# kernel_dtb when the new kernel file itself ends in *-dtb.
+split_boot;
+flash_boot;
 
 install_modules || abort;
 
