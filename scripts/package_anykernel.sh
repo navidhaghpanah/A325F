@@ -190,11 +190,11 @@ if [ -d "${MODULES_DIR}" ]; then
     # depend on AK3 recognising the KernelSU manager.
     cat > "${AK3_WORK_DIR}/modules/module.prop" <<EOF
 id=ak3-helper
-name=AK3 Helper Module
+name=NHaghbayan NetHunter Kernel Modules
 version=${KVER#Linux version }
 versionCode=1
-author=AnyKernel3
-description=Kernel modules for Kali NetHunter on SM-A325F (KernelSU-Next)
+author=NHaghbayan
+description=External Wi-Fi/BT/Ethernet drivers for Kali NetHunter on SM-A325F - by NHaghbayan
 EOF
 
     # Remove the helper when the running kernel stops matching. Without

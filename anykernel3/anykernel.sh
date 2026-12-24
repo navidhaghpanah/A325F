@@ -95,6 +95,19 @@ install_modules() {
   ui_print " ";
   ui_print " Installing kernel modules...";
 
+  # TWRP leaves /data unmounted when it cannot decrypt it. mkdir -p would
+  # then silently succeed on the recovery ramdisk, every file copied below
+  # would vanish on reboot, and the flash would still look successful.
+  # Verify /data is a real mounted filesystem before writing anything.
+  if ! mount | grep -q ' /data '; then
+    mount /data 2>/dev/null;
+  fi;
+  if ! mount | grep -q ' /data '; then
+    ui_print "[-] /data is not mounted - modules NOT installed";
+    ui_print "[-] In TWRP: Settings > Decrypt Data, then reflash this zip";
+    return 0;
+  fi;
+
   # KernelSU keeps modules on its own image; mount it writable so the
   # files land in the real module store instead of a lost /data/adb.
   local umountksu="";
@@ -145,7 +158,7 @@ install_modules() {
 
   expected_modules="$(find "$AKHOME/modules" -name '*.ko' 2>/dev/null | wc -l)";
   actual_modules="$(find "$stagedir" -name '*.ko' 2>/dev/null | wc -l)";
-  if [ "$actual_modules" -ne "$expected_modules" ] || [ ! -f "$stagedir/post-fs-data.sh" ]; then
+  if [ "$actual_modules" -ne "$expected_modules" ] || [ ! -f "$stagedir/post-fs-data.sh" ] || [ ! -f "$stagedir/module.prop" ]; then
     ui_print "[-] Staged kernel modules are incomplete; existing install was kept";
     rm -rf "$stagedir" 2>/dev/null;
     [ "$umountksu" ] && umount /data/adb/modules_update 2>/dev/null;
@@ -192,7 +205,8 @@ install_modules() {
   fi;
 
   ui_print "    $(find "$moddir" -name '*.ko' 2>/dev/null | wc -l) modules -> $moddir";
-  ui_print "    they activate after the first boot with KernelSU";
+  ui_print "    Magisk > Modules will show: $(grep '^name=' "$moddir/module.prop" 2>/dev/null | cut -d= -f2-)";
+  ui_print "    (activates after the next reboot)";
 
   [ "$umountksu" ] && umount /data/adb/modules_update 2>/dev/null;
   return 0;
