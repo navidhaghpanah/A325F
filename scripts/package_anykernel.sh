@@ -155,16 +155,25 @@ if [ -d "${MODULES_DIR}" ]; then
     echo "[+] Packing kernel modules..."
     MODULE_PREFIX="$(cd "${MODULES_DIR}/lib/modules" 2>/dev/null && ls -d */ 2>/dev/null | head -1 | tr -d / || true)"
     if [ -n "${MODULE_PREFIX}" ] && [ -d "${MODULES_DIR}/lib/modules/${MODULE_PREFIX}" ]; then
-        mkdir -p "${MODULES_STAGE}"
-        # `make modules_install` always drops `build` and `source` symlinks
-        # here, pointing at the whole kernel source tree. `cp -a` preserves
-        # them and `zip -r` FOLLOWS symlinks, so the archive silently tried
-        # to swallow the entire kernel tree and the runner OOM-killed zip
-        # (exit 143). They are build-host artefacts; never ship them.
-        tar -C "${MODULES_DIR}/lib/modules/${MODULE_PREFIX}" \
-            --exclude=build --exclude=source -cf - . \
-            | tar -C "${MODULES_STAGE}" -xf -
-        echo "    $(find "${MODULES_STAGE}" -name '*.ko' | wc -l) modules (+ depmod index)"
+    mkdir -p "${MODULES_STAGE}"
+    # Keep the <kernel-release>/ directory itself. modprobe (toybox/kmod)
+    # resolves modules through /lib/modules/$(uname -r)/modules.dep;
+    # flattening the tree straight into system/lib/modules/ hides the
+    # depmod index from it, so `modprobe <driver>` fails and an external
+    # Wi-Fi dongle never loads. With the release directory preserved the
+    # layout is exactly what make modules_install produced, and
+    # uname -r on the device matches it (same build).
+    #
+    # `make modules_install` also drops `build` and `source` symlinks
+    # here, pointing at the whole kernel source tree. `cp -a` preserves
+    # them and `zip -r` FOLLOWS symlinks, so the archive silently tried
+    # to swallow the entire kernel tree and the runner OOM-killed zip
+    # (exit 143). They are build-host artefacts; never ship them.
+    tar -C "${MODULES_DIR}/lib/modules" \
+        --exclude="${MODULE_PREFIX}/build" --exclude="${MODULE_PREFIX}/source" \
+        -cf - "${MODULE_PREFIX}" \
+        | tar -C "${MODULES_STAGE}" -xf -
+    echo "    $(find "${MODULES_STAGE}" -name '*.ko' | wc -l) modules (+ depmod index under ${MODULE_PREFIX}/)"
     else
         mkdir -p "${MODULES_STAGE}"
         find "${MODULES_DIR}" -name "*.ko" -exec cp {} "${MODULES_STAGE}/" \;
